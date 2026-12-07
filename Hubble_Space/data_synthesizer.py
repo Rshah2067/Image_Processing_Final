@@ -1,6 +1,11 @@
+from PIL import Image
+
+import logging
+
+import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-import logging
+
 ##Due to Export restrictions real startracker data is not available publically. 
 # To develop our algorithm, we therefore need to produce a synthetic dataset from the star catalouge data
 RUN_MODE = "DEBUG"
@@ -9,6 +14,30 @@ logging.basicConfig(
     level=getattr(logging, RUN_MODE),
     format="%(levelname)s: %(message)s"
 )
+logging.getLogger("matplotlib").setLevel(logging.WARNING)
+logging.getLogger("PIL").setLevel(logging.WARNING)
+##Helper Functions
+
+def gaussian2dspread(i, j, u, v, I, sigma_psf):
+    """
+    Calculate the 2D Gaussian PSF intensity across pixel coordinate grids (i, j)
+    centered at sub-pixel coordinates (u, v).
+    """
+    norm = I / (2.0 * np.pi * sigma_psf**2)
+    exponent = -((j - u)**2 + (i - v)**2) / (2.0 * sigma_psf**2)
+    return norm * np.exp(exponent)
+##Setup Database fo generated data
+data = pd.DataFrame(columns= ["Image","ra","dec","psi","stars","true_centroids"])
+
+##Brightness limit for stars 
+VLIM = 6
+##Set the flux zero point such that the SNR from ou r
+SNR = 10
+##Sigma PSF sets how outof focus the camera is set, we want stars to spread out around 3x3 pixels  to allow sub pixel centroiding
+SIGMA_PSF = 1.5
+##Calculate minimum values for the Gaussian Point Spread function
+Pmin = SNR*2
+I0 = Pmin*2*np.pi*(SIGMA_PSF**2)*np.pow(10,.4*VLIM)
 
 ##Camera Sensor Information
 FOV = 14 ##14x14 degrees
@@ -36,19 +65,60 @@ psi = np.round(rng.uniform(0.0,2*np.pi),5)
 logging.debug(f"Pointing vector: RA={ra}, Dec={dec},Psi = {psi}")  
 
 ##Setup the Camera Cordinate frame
-vc = np.array([np.cos(dec)*np.cos(ra),np.cos(dec)*np.sin(ra),np.sin(dec)])
-
-ra_range = np.array([ra+FOV,ra-FOV])
-dec_range = np.array([dec-FOV,dec+FOV])
-
-##Find stars in the catalouge that are present in the FOV
-present_stars = star_catalogue[(star_catalogue["ra_deg"]>ra_range[0]) & (star_catalogue["ra_deg"]<ra_range[1]) 
-                                & (star_catalogue["dec_deg"]>dec_range[0])& (star_catalogue["dec_deg"]>dec_range[1])]
+##define the boresight vector
+zc = np.array([np.cos(dec)*np.cos(ra),np.cos(dec)*np.sin(ra),np.sin(dec)])
+##define the x0 and y0 (unrolled camera vectors)
+x0 = np.cross(n,zc)/(np.linalg.norm(np.cross(n,zc)))
+y0 = np.cross(zc,x0)
+##roll camera along boresight to align camera to the psi rotation
+xc = np.cos(psi)*x0 + np.sin(psi)*y0
+yc = np.sin(psi)*x0 + np.cos(psi)*y0
+##define rotation matrix to transform into the camera from
+R = np.vstack([xc, yc, zc])
+half_diag_rad = np.deg2rad(np.hypot(FOV, FOV) / 2.0 + 0.5)
+cos_sep = star_catalogue[["x", "y", "z"]].to_numpy() @ zc
+present_stars = star_catalogue[cos_sep >= np.cos(half_diag_rad)]
+num_stars = len(present_stars)
 
 logging.debug(f"Stars in FOV: {present_stars.size}")
 
+##define camera image
+image = np.zeros((W,W))
+i_grid, j_grid = np.indices(image.shape)
+
+##list of centroid of each star
+u_list = np.zeros(num_stars)
+v_list = np.zeros(num_stars)
+i_list = np.zeros(num_stars)
 ##Form Image from Positions of stars from Catalog
-for star in present_stars:
-    ##shift the 
+for idx, star in enumerate(present_stars.itertuples()):
+    ##transform the star into the camera frame via  rotation matrix
+    ##vector pointing from the ECI cordinate frame
+    veci = np.array([star.x,star.y,star.z])
+    
+    ##vector in the camera frame
+    vcam = R @ veci
+    Xc, Yc, Zc = vcam
+    ##For each star preform a pinhole projection into the camera frame
+    ximg = (Xc*fpx)/Zc
+    yimg = (Yc*fpx)/Zc
+    ##transform into pixels refrenced to the top left corner
+    u_list[idx] = (W/2)+ximg
+    v_list[idx] = (W/2)+yimg
+    i_list[idx] = I0*np.pow(10,-.4*star.vmag)
 
 
+for u, v, I in zip(u_list, v_list, i_list):
+    image += gaussian2dspread(i_grid, j_grid, u, v, I, SIGMA_PSF)
+
+
+image_uint8 = np.clip(image, 0, 255).astype(np.uint8)
+##save data to dataframe
+
+img_pil = Image.fromarray(image_uint8, mode="L")  # "L" = 8-bit greyscale
+
+# Save directly to disk
+img_pil.save("synthetic_star_field.png")
+
+# Or pop open in your OS default image viewer
+img_pil.show()

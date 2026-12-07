@@ -3,3 +3,4 @@ opencv-python
 astroquery
 astropy
 pandas
+matplotlib
