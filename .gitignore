@@ -1,2 +1,4 @@
 */.venv
 *.fits
+*.csv
+*/Synthetic_Data
