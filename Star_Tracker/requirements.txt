@@ -4,3 +4,4 @@ astroquery
 astropy
 pandas
 matplotlib
+tqdm
