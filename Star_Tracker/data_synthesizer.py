@@ -5,9 +5,10 @@ import sys
 from PIL import Image
 import numpy as np
 import pandas as pd
-
+##Datapath constants
 DATA_PATH = "Synthetic_Data/"
 os.makedirs(DATA_PATH, exist_ok=True)
+
 
 logger = logging.getLogger("DataGenerator")
 logger.setLevel(logging.INFO)
