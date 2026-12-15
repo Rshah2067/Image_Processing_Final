@@ -20,7 +20,7 @@ Star trackers are the highest-accuracy attitude determination sensors used on mo
 3. Star Pattern Matching
 4. Attitude Estimation
 
-Because angular error in the final attitude solution scales directly with centroiding error in the focal plane, the accuracy and robustness of the first stages govern the performance ceiling of the entire system. This project implements and evaluates an end-to-end star-field simulation and sub-pixel centroiding pipeline in Python. The architecture is representative of the type of star tracking system used on small CubeSat-class space vehicles. With further refinement, this software could be brought closer to the performance of state-of-the-art localization platforms used on communications satellites, research spacecraft, and human-rated space capsules.
+Because angular error in the final attitude solution scales directly with centroiding error in the focal plane, the accuracy and robustness of the first stages govern the performance ceiling of the entire system. This project implements and evaluates an end-to-end star-field simulation and sub-pixel centroiding pipeline in Python. The system is referenced to use camera hardware commonly found on cubesat class satellites. With further refinement, this software could be brought closer to the performance of state-of-the-art localization platforms used on communications satellites, research spacecraft, and human-rated space capsules.
 
 ### 1.2 Motivation
 This project topic was selected based on the team's long-standing interest in space exploration for research, communications, and Earth monitoring. A strong understanding of how spacecraft determine their orientation is essential for understanding the design decisions that go into a space system as a whole. Because the team intends to pursue careers in the space exploration field after graduation, this project stood out as an important step toward understanding the vehicles we hope to work on in the future.
@@ -47,17 +47,17 @@ Following Lang et al. (2010), Pedrotty et al. detect candidate stars by applying
 ### 2.4 Constellation Matching
 To determine where the camera is pointing in "lost-in-space" mode (with no prior attitude estimate), the detected star bearings must be matched against a known star catalog[2, 7]. Pedrotty et al. use the **Hipparcos Catalogue** (ESA, 1997), which provides star positions in the International Celestial Reference Frame (ICRF)[5]. Because a small star tracker cannot see very faint stars, the catalog is filtered to remove stars dimmer than a limiting apparent magnitude[5].
 
-Offline, the angular separation $\theta_{ij} = \cos^{-1}(\mathbf{v}_i^T \mathbf{v}_j)$ is precomputed for every unique pair of catalog stars that could fit within the camera's field of view (FOV)[5]. These inter-star angles are indexed using the **$k$-vector** range-searching structure (Mortari & Neta, 2000) so that matching pairs can be retrieved rapidly[5]. Online, Pedrotty et al. use a triangle-matching search based on the Pyramid and REFLID algorithms (Mortari et al., 2004; Arnas et al., 2017; Ertl & Christian, 2019)[7]. The algorithm takes three candidate stars ($A$, $B$, $C$), computes their three inter-star angles ($AB$, $BC$, $AC$), queries the $k$-vector table for each angle, and checks whether a unique triangle of catalog stars satisfies all three angular constraints simultaneously[7].
+Offline, the angular separation $\theta_{ij} = \cos^{-1}(\mathbf{v}_i^T \mathbf{v}_j)$ is precomputed for every unique pair of catalog stars that could fit within the camera's field of view (FOV)[5]. These inter-star angles are indexed using the **$k$-vector** range-searching structure (Mortari & Neta, 2000) so that matching pairs can be retrieved rapidly[5]. Online, Pedrotty et al. use a triangle-matching search based on the Pyramid and REFLID algorithms (Mortari et al., 2004; Arnas et al., 2017; Ertl & Christian, 2019)[7]. The algorithm takes three candidate stars ($A$, $B$, $C$), computes their three inter-star angles ($AB$, $BC$, $AC$), queries the $k$-vector table for each angle, and checks whether a unique triangle of catalog stars satisfies all three angular constraints simultaneously[7]. The angles between stars in the sky do not change with attitude due to parallax, as the distance to the stars is incredibly large (light years). 
 
 ### 2.5 Attitude Estimation
 Once a set of candidate stars is matched to catalog stars, the spacecraft's orientation is found by solving Wahba's problem (Wahba, 1965) which seeks to find the $3 \times 3$ rotation matrix that best aligns the measured camera-frame bearing vectors with the corresponding inertial-frame catalog vectors [4, 7].
 
-Pedrotty et al. solve Wahba's problem using Singular Value Decomposition (SVD) (Markley, 1988), which directly yields the attitude matrix [7]. To confirm that the triangle match is not a false positive, the algorithm uses this candidate attitude matrix to project all remaining detected star bearings into the inertial frame and checks how many align with catalog stars within a tight angular tolerance [7]. If the number of verified matches exceeds a set threshold, the attitude solution is accepted [7].
+Pedrotty et al. solve Wahba's problem using Singular Value Decomposition (SVD) (Markley, 1988), which directly yields the attitude matrix [7]. SVD is utilized to minimize the least squares risidual error between projected vectors and cataloged star vectors. To confirm that the triangle match is not a false positive, the algorithm uses this candidate attitude matrix to project all remaining detected star bearings into the inertial frame and checks how many align with catalog stars within a tight angular tolerance [7]. If the number of verified matches exceeds a set threshold, the attitude solution is accepted [7].
 
 ### 2.6 Data Sources and Synthetic Images
 Validating a star tracker requires test imagery paired with accurate ground-truth star positions and attitudes. Pedrotty et al. tested their software using imagery from the Houston Orion Test Hardware (HOTH) rig and the International Space Station Detailed Test Objective (ISS DTO), where calibrated cameras and truth data were available [8, 9].
 
-Initially, our team planned to use real space imagery retrieved from the Mikulski Archive for Space Telescopes (MAST) via the `astroquery` Python library, targeting Hubble Space Telescope (HST) observations. However, as detailed in Section 4.3, deep-sky telescope imagery proved unsuitable for wide-FOV star tracking. We therefore researched synthetic star-field generation: projecting Hipparcos catalog stars onto a virtual $1024 \times 1024$ sensor using a pinhole camera model, scaling star brightness by visual magnitude, rendering each star as a 2D Gaussian PSF, and adding realistic background bias and Gaussian read noise. This approach gives us exact sub-pixel ground truth for every frame while mimicking the optical behavior of a real CubeSat star tracker.
+Initially, our team planned to use real space imagery retrieved from the Mikulski Archive for Space Telescopes (MAST) via the `astroquery` Python library, targeting Hubble Space Telescope (HST) observations. However, as detailed in Section 4.3, deep-sky telescope imagery proved unsuitable for wide-FOV star tracking. We therefore researched synthetic star-field generation: projecting Hipparcos catalog stars onto a virtual $1024 \times 1024$ sensor with a 20 degree FOV. We utilized a pinhole camera model, scaling star brightness by visual magnitude, rendering each star as a 2D Gaussian PSF, and adding realistic background bias and Gaussian read noise. This approach gives us exact sub-pixel ground truth for every frame while mimicking the optical behavior of a real CubeSat star tracker.
 
 ---
 
@@ -67,20 +67,24 @@ Based on our initial research into the cost and complexity of commercial star tr
 
 Early testing with Hubble Space Telescope imagery revealed that narrow-FOV deep-sky photos lack the wide star fields, clean backgrounds, and known sub-pixel ground truth needed to benchmark a star tracker algorithm. To isolate and rigorously evaluate our image-processing and attitude-determination pipeline without unmodeled telescope distortion or missing truth data, we pivoted to a physics-based synthetic star-field generator built from the Hipparcos catalog.
 
-This pivot led to our refined problem statement: *Can an open-source Python star-tracking pipeline be designed and validated on  sampled synthetic Hipparcos star fields to achieve sub-pixel centroiding accuracy and arcsecond-level CubeSat attitude estimation?*
+This pivot led to our refined problem statement: *Can an open-source Python star-tracking pipeline be designed and validated on  sampled synthetic Hipparcos star fields to achieve sub-pixel centroiding accuracy and arcsecond-level attitude estimation?*
 
 ---
 
 ## 4. Implementation
 
-### 4.1 Mathematical Formulation: Synthetic Star-Field Generation
+### 4.1 Synthetic Star-Field Generation
 
-To test our star detector and attitude solver across the entire celestial sphere, `data_synthesizer.py` generates 500 synthetic $1024 \times 1024$ pixel star-field images with a $14.0^\circ \times 14.0^\circ$ field of view. For each frame, the simulator picks a random 3D camera orientation, filters the Hipparcos catalog to stars near the camera's boresight, projects those stars onto the 2D sensor plane, and renders each star as a blurred Gaussian spot over a noisy background.
+To test our star detector and attitude solver across the entire celestial sphere, `data_synthesizer.py` generates 500 synthetic $1024 \times 1024$ pixel star-field images with a $14.0^\circ \times 14.0^\circ$ field of view. For each frame, the simulator picks a random 3D camera orientation, filters the Hipparcos catalog to stars within the camera's boresight, projects those stars onto the 2D sensor plane, and renders each star as a blurred Gaussian spot over a noisy background.
 
 #### 4.1.1 Uniform Attitude Sampling and Camera Frame Construction
 To ensure the 500 test frames cover the sky evenly without clustering near the poles, the camera's right ascension ($\alpha$), declination ($\delta$), and roll angle ($\psi$) are sampled randomly as:
 
 $$\alpha = \text{rand}(0, 2\pi), \quad \delta = \arcsin(\text{rand}(-1, 1)), \quad \psi = \text{rand}(0, 2\pi)$$
+
+![](/home/rohan/Downloads/2390a2c7-6606-4e92-a56a-f8bb923e0f96.jpeg)
+
+*Figure 1: ENI reference frame.*
 
 From $\alpha$ and $\delta$, we compute the camera boresight unit vector $\mathbf{z}_c$ in the Earth-Centered Inertial (ECI) frame:
 
@@ -114,7 +118,7 @@ In astronomy, a star's visual magnitude $V$ is logarithmic, so its total brightn
 
 $$I(V) = I_0 \cdot 10^{-0.4 V}$$
 
-We calibrate the reference flux $I_0$ so that the dimmest star we want to detect ($V_{\text{lim}} = 6.0$) has a peak pixel brightness of $P_{\min} = \text{SNR} \cdot \sigma_{\text{read}} = 10.0 \times 2.0 = 20.0$ counts above the background:
+We calibrate the reference flux $I_0$ so that the dimmest star we want to detect ($V_{\text{lim}} = 6.0$) has a peak pixel brightness of $P_{\min} = \text{SNR} \cdot \sigma_{\text{read}} = 10.0 \times 2.0 = 20.0$ counts above the background. We use a fixed SNR as we do not have a reference star tracker camera to test with hardware:
 
 $$I_0 = P_{\min} \cdot (2\pi \sigma_{\text{PSF}}^2) \cdot 10^{0.4 V_{\text{lim}}}$$
 
@@ -140,6 +144,10 @@ $$\hat{\sigma}_{\text{bg}} = 1.4826 \cdot \text{median}\big(\vert{}I_{\text{img}
 We subtract the background to form $S(i, j) = \max(0,\, I_{\text{img}}(i, j) - \text{bg})$ and keep only pixels brighter than a $5\sigma$ threshold ($T = 5.0\,\hat{\sigma}_{\text{bg}}$). This produces a binary mask where `1` marks candidate star pixels and `0` marks background.
 
 #### 4.2.2 Connected-Component Filtering and Sub-Pixel Centroiding
+![](/home/rohan/Downloads/38fa72c9-1ffa-4b69-a67b-390b8b04af74.jpeg)
+
+*Figure 2: Flow chart of Star Centroiding Algorithm*
+
 Adjacent foreground pixels in the binary mask are grouped into distinct star regions ("blobs") using 8-connectivity (a $3 \times 3$ neighborhood). For each region $\Omega_k$, we count its pixel area $A_k$ and discard any region that is too small (single-pixel noise spikes) or too large (extended artifacts):
 
 $$3 \le A_k \le 150$$
@@ -155,13 +163,17 @@ To measure detector performance, each detected centroid $\hat{\mathbf{p}}_m = (\
 
 $$\text{RMSE} = \sqrt{\frac{1}{N}\sum_{k=1}^{N} r_k^2}, \quad \bar{r} = \frac{1}{N}\sum_{k=1}^{N} r_k, \quad r_{\max} = \max_{1 \le k \le N} r_k$$
 
-This allows us to measure the 
+When tested across a 500 image synthetic we observed the following error metrics:
 
+![Centroiding Algorithm Preformance](/home/rohan/Documents/Code/Image_Processing/Final/Star_Tracker/centroid_error_distributions.png)
 
+*Figure 3: Centroiding Accuracy statics run over 500 synthetic images*
+
+Throughout the dataset we observe sub pixel mean error rates and very low rates of false negatives and no false positives. We value preventing false positives more than false negatives, as our constellation matching algorithm is more robust to missed stars than falsely identified stars. 
 
 ### 4.3 Mathematical Formulation: Constellation Matching
 
-Once `star_detector.py` extracts the 2D sub-pixel centroids $(u_k, v_k)$ of candidate stars, the pipeline must identify which specific Hipparcos catalog stars appear in the image without any prior knowledge of the spacecraft's orientation ("lost-in-space" mode). Following the approach of Pedrotty et al., this is done by converting pixel coordinates into 3D unit bearing vectors and matching the geometric angles between star triads against a precomputed catalog[5, 6, 7].
+Once `star_detector.py` extracts the 2D sub-pixel centroids $(u_k, v_k)$ of candidate stars, the pipeline must identify which specific Hipparcos catalog stars appear in the image without any prior knowledge of the spacecraft's orientation ("lost-in-space" mode). Following the approach of Pedrotty et al., this is done by converting pixel coordinates into 3D unit bearing vectors and matching the geometric angles between star triads against a precomputed catalog[5, 6, 7]. If a previous track was given or a coarse track is available from other methods, a faster algorithm could be used.
 
 #### 4.3.1 Converting Centroids to 3D Bearing Vectors
 Using the pinhole camera model from Section 4.1.2 (with sensor width $W = 1024\text{ px}$ and focal length $f_{\text{px}} \approx 4169.65\text{ px}$), each detected centroid $(u_k, v_k)$ is mapped to normalized image-plane coordinates $(X_k, Y_k)$[6, 7]:
@@ -262,11 +274,17 @@ Testing the complete pipeline across all 500 uniformly sampled synthetic Hipparc
 
 *Table 1: Summary performance statistics across all 500 synthetic Hipparcos star-field frames.*
 
-![Figure 1: Sample synthetic 1024x1024 star field generated by data_synthesizer.py](Synthetic_Data/000.png)
-*Figure 1: Example synthetic star-field frame rendered with $\text{FOV}=14^\circ$, $\sigma_{\text{PSF}}=1.5\text{ px}$, $\mu_{\text{bg}}=10$, and $\sigma_{\text{read}}=2.0$.*
+![](/home/rohan/Documents/Code/Image_Processing/Final/Star_Tracker/synthetic_star_field.png)
+*Figure 3: Example synthetic star-field frame rendered with $\text{FOV}=14^\circ$, $\sigma_{\text{PSF}}=1.5\text{ px}$, $\mu_{\text{bg}}=10$, and $\sigma_{\text{read}}=2.0$.*
 
-![Figure 2: Annotated centroid verification plot showing detected centroids, ground truth, and radial errors](annotated_frame.png)
-*Figure 2: Verification overlay on a single frame showing detected centroids (green circles), Hipparcos ground truth (cyan crosses), and per-star radial error annotations in pixels.*
+![](/home/rohan/Documents/Code/Image_Processing/Final/Star_Tracker/annotated_frame.png)
+*Figure 4: Verification overlay on a single frame showing detected centroids (green circles), Hipparcos ground truth (cyan crosses), and per-star radial error annotations in pixels.*
+
+![Figure 3: Preformance Analysis of Attitude Solver](/home/rohan/Documents/Code/Image_Processing/Final/Star_Tracker/attitude_error_distributions.png)
+
+*Figure 4 Verification Statistics for Attitude Solver from 500 solutions.*
+
+Some figures of note from our Attitude Solvers run of 500 solutions are the celestial sphere coverage. From it we can observe that the algorithm's performance does not seem to be correlated with the position of the satellite in the sky. We can also observe mean error sharply dropping off ass the algorithm increases matching stars from 6-8. Our algorithm's mean performance is comparable to or better than off the shelf cube-sat systems.
 
 ### 5.2 Areas for Progress
 While the pipeline performed well on nominal synthetic star fields, several algorithmic and physical edge cases limit performance or would cause failures on real flight imagery:
